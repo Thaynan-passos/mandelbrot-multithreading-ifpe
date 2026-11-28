@@ -142,8 +142,16 @@ uint64_t checksum(const Image& img) {
 ```
 
 #### Compilação
-- **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/main.cpp -o mandelbrot`
-- **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/main.cpp`
+- **CMake (recomendado):**
+  ```bash
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build --config Release
+  ```
+- **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/mandelbrot.cpp -lsqlite3 -o mandelbrot`
+- **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/mandelbrot.cpp sqlite3.lib`
+
+#### Persistência em SQLite
+Ao final de cada execução, os dados da sessão, as médias por quantidade de threads e os tempos individuais de cada repetição são gravados automaticamente em `results/mandelbrot_results.db` (ou em outro caminho via `--db <caminho.db>`). Caso deseje executar sem gravar no banco, utilize `--no-db`.
 
 ### 3.6 Ambiente Experimental
 **Tabela 1:** Especificações do ambiente de teste

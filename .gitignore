@@ -1,0 +1,46 @@
+# CMake e artefatos de compilacao C/C++
+build/
+cmake-build-*/
+out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.exe
+mandelbrot
+
+# IDEs e editores
+.kdev4/
+*.kdev4
+.vscode/
+.vs/
+*.user
+
+# Banco de dados SQLite e arquivos temporarios de transacao
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Sistema operacional e arquivos temporarios
+.DS_Store
+Thumbs.db
+*~

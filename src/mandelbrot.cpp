@@ -4,8 +4,14 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <algorithm>
+#include <sstream>
+#include <string>
+
+#include "database.hpp"
 
 // ============================================================================
 // 3.2 Parâmetros e Funções Comuns de Cálculo
@@ -92,10 +98,79 @@ uint64_t checksum(const Image& img) {
     return s;
 }
 
+std::string currentIsoTimestamp() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
+    std::tm localTm{};
+#ifdef _WIN32
+    localtime_s(&localTm, &nowTime);
+#else
+    localtime_r(&nowTime, &localTm);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&localTm, "%Y-%m-%dT%H:%M:%S");
+    return oss.str();
+}
+
+std::filesystem::path resolveDefaultDbPath() {
+    namespace fs = std::filesystem;
+    if (fs::is_directory("results")) {
+        return fs::path("results") / "mandelbrot_results.db";
+    }
+    if (fs::is_directory("../results")) {
+        return fs::path("../results") / "mandelbrot_results.db";
+    }
+    return fs::path("results") / "mandelbrot_results.db";
+}
+
+struct CliOptions {
+    std::filesystem::path dbPath = resolveDefaultDbPath();
+    bool saveToDb = true;
+    bool showHelp = false;
+};
+
+bool parseArgs(int argc, char* argv[], CliOptions& opts) {
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            opts.showHelp = true;
+            return true;
+        }
+        if (arg == "--no-db") {
+            opts.saveToDb = false;
+            continue;
+        }
+        if (arg == "--db") {
+            if (i + 1 >= argc) {
+                std::cerr << "Erro: o parametro --db exige um caminho de arquivo.\n";
+                return false;
+            }
+            opts.dbPath = argv[++i];
+            continue;
+        }
+        std::cerr << "Parametro desconhecido: " << arg << "\n";
+        return false;
+    }
+    return true;
+}
+
 // ============================================================================
 // Função Principal (Orquestração dos Testes e Geração da Tabela)
 // ============================================================================
-int main() {
+int main(int argc, char* argv[]) {
+    CliOptions opts;
+    if (!parseArgs(argc, argv, opts)) {
+        std::cerr << "Uso: " << argv[0] << " [--db <caminho.db>] [--no-db] [--help]\n";
+        return 1;
+    }
+    if (opts.showHelp) {
+        std::cout << "Uso: " << argv[0] << " [--db <caminho.db>] [--no-db] [--help]\n"
+                  << "  --db <caminho>  Define o arquivo SQLite de saida (padrao: results/mandelbrot_results.db)\n"
+                  << "  --no-db         Executa o benchmark sem gravar no SQLite\n"
+                  << "  --help, -h      Exibe esta ajuda\n";
+        return 0;
+    }
+
     const size_t totalPixels = static_cast<size_t>(WIDTH) * HEIGHT;
     Image imgSerial(totalPixels, 0);
     Image imgParallel(totalPixels, 0);
@@ -115,6 +190,15 @@ int main() {
     mandelbrotSerial(imgSerial);
     uint64_t expectedChecksum = checksum(imgSerial);
 
+    mandelbrot_db::SessionRecord session;
+    session.executedAt = currentIsoTimestamp();
+    session.width = WIDTH;
+    session.height = HEIGHT;
+    session.maxIter = MAX_ITER;
+    session.numRuns = NUM_RUNS;
+    session.hardwareThreads = maxThreads;
+    session.expectedChecksum = expectedChecksum;
+
     // 2. Medição da Versão Sequencial
     double totalSerialMs = 0.0;
     for (int run = 0; run < NUM_RUNS; ++run) {
@@ -123,8 +207,19 @@ int main() {
             mandelbrotSerial(imgSerial);
         });
         totalSerialMs += elapsed;
+
+        uint64_t runChecksum = checksum(imgSerial);
+        session.runs.push_back({
+            "serial",
+            1,
+            run + 1,
+            elapsed,
+            runChecksum,
+            runChecksum == expectedChecksum
+        });
     }
     double avgSerialMs = totalSerialMs / NUM_RUNS;
+    session.serialAvgMs = avgSerialMs;
 
     std::cout << std::fixed << std::setprecision(2);
     std::cout << "\nTempo medio da versao sequencial: " << avgSerialMs << " ms\n";
@@ -162,14 +257,33 @@ int main() {
             totalParallelMs += elapsed;
 
             // Verifica integridade a cada execução
-            if (checksum(imgParallel) != expectedChecksum) {
+            uint64_t runChecksum = checksum(imgParallel);
+            bool valid = (runChecksum == expectedChecksum);
+            if (!valid) {
                 allCorrect = false;
             }
+
+            session.runs.push_back({
+                "parallel",
+                numThreads,
+                run + 1,
+                elapsed,
+                runChecksum,
+                valid
+            });
         }
 
         double avgParallelMs = totalParallelMs / NUM_RUNS;
         double speedup = avgSerialMs / avgParallelMs;
         double efficiency = speedup / static_cast<double>(numThreads);
+
+        session.results.push_back({
+            numThreads,
+            avgParallelMs,
+            speedup,
+            efficiency,
+            allCorrect
+        });
 
         std::cout << std::left
                   << std::setw(10) << numThreads
@@ -179,6 +293,18 @@ int main() {
                   << (allCorrect ? "sim" : "NAO") << "\n";
     }
     std::cout << "-----------------------------------------------------------------\n";
+
+    if (opts.saveToDb) {
+        try {
+            mandelbrot_db::BenchmarkDatabase db(opts.dbPath);
+            int64_t sessionId = db.saveSession(session);
+            std::cout << "\nDados salvos em SQLite: " << opts.dbPath.string()
+                      << " (sessao #" << sessionId << ")\n";
+        } catch (const std::exception& ex) {
+            std::cerr << "\nErro ao salvar dados no SQLite: " << ex.what() << "\n";
+            return 1;
+        }
+    }
 
     return 0;
 }
