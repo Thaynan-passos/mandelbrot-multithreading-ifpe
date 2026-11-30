@@ -23,6 +23,7 @@ struct RunRecord {
 struct ThreadResultRecord {
     unsigned threads = 1;
     double avgTimeMs = 0.0;
+    double stdDevMs = 0.0;
     double speedup = 0.0;
     double efficiency = 0.0;
     bool isValid = false;
@@ -99,6 +100,14 @@ private:
 };
 
 /**
+ * Converte um caminho std::filesystem::path para string UTF-8 compativel com o SQLite.
+ */
+inline std::string pathToUtf8(const std::filesystem::path& path) {
+    const auto u8 = path.u8string();
+    return std::string(u8.begin(), u8.end());
+}
+
+/**
  * Gerencia a conexao SQLite e a persistencia atomica das sessoes de benchmark.
  */
 class BenchmarkDatabase {
@@ -108,14 +117,15 @@ public:
             std::filesystem::create_directories(dbPath.parent_path());
         }
 
-        const std::string pathStr = dbPath.string();
-        if (sqlite3_open(pathStr.c_str(), &db_) != SQLITE_OK) {
+        const std::string pathUtf8 = pathToUtf8(dbPath);
+        if (sqlite3_open(pathUtf8.c_str(), &db_) != SQLITE_OK) {
             std::string err = db_ ? sqlite3_errmsg(db_) : "memoria insuficiente";
             if (db_ != nullptr) {
                 sqlite3_close(db_);
                 db_ = nullptr;
             }
-            throw std::runtime_error("Nao foi possivel abrir o banco SQLite '" + pathStr + "': " + err);
+            const std::string displayName = dbPath.filename().string();
+            throw std::runtime_error("Nao foi possivel abrir o banco SQLite '" + displayName + "': " + err);
         }
 
         try {
@@ -181,6 +191,7 @@ private:
                 session_id INTEGER NOT NULL,
                 threads INTEGER NOT NULL,
                 avg_time_ms REAL NOT NULL,
+                std_dev_ms REAL NOT NULL DEFAULT 0.0,
                 speedup REAL NOT NULL,
                 efficiency REAL NOT NULL,
                 is_valid INTEGER NOT NULL,
@@ -214,7 +225,7 @@ private:
         stmt.bindInt(3, session.height);
         stmt.bindInt(4, session.maxIter);
         stmt.bindInt(5, session.numRuns);
-        stmt.bindInt(6, static_cast<int>(session.hardwareThreads));
+        stmt.bindInt64(6, static_cast<int64_t>(session.hardwareThreads));
         stmt.bindDouble(7, session.serialAvgMs);
         stmt.bindText(8, std::to_string(session.expectedChecksum));
         stmt.stepDone();
@@ -225,18 +236,19 @@ private:
     void insertResults(int64_t sessionId, const std::vector<ThreadResultRecord>& results) {
         Statement stmt(db_, R"sql(
             INSERT INTO benchmark_results (
-                session_id, threads, avg_time_ms, speedup, efficiency, is_valid
-            ) VALUES (?, ?, ?, ?, ?, ?);
+                session_id, threads, avg_time_ms, std_dev_ms, speedup, efficiency, is_valid
+            ) VALUES (?, ?, ?, ?, ?, ?, ?);
         )sql");
 
         for (const auto& res : results) {
             stmt.reset();
             stmt.bindInt64(1, sessionId);
-            stmt.bindInt(2, static_cast<int>(res.threads));
+            stmt.bindInt64(2, static_cast<int64_t>(res.threads));
             stmt.bindDouble(3, res.avgTimeMs);
-            stmt.bindDouble(4, res.speedup);
-            stmt.bindDouble(5, res.efficiency);
-            stmt.bindInt(6, res.isValid ? 1 : 0);
+            stmt.bindDouble(4, res.stdDevMs);
+            stmt.bindDouble(5, res.speedup);
+            stmt.bindDouble(6, res.efficiency);
+            stmt.bindInt(7, res.isValid ? 1 : 0);
             stmt.stepDone();
         }
     }
@@ -252,7 +264,7 @@ private:
             stmt.reset();
             stmt.bindInt64(1, sessionId);
             stmt.bindText(2, run.mode);
-            stmt.bindInt(3, static_cast<int>(run.threads));
+            stmt.bindInt64(3, static_cast<int64_t>(run.threads));
             stmt.bindInt(4, run.runIndex);
             stmt.bindDouble(5, run.elapsedMs);
             stmt.bindText(6, std::to_string(run.checksum));

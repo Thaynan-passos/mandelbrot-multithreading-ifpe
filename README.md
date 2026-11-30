@@ -123,7 +123,7 @@ void mandelbrotParallel(Image& img, unsigned numThreads) {
 ```
 
 ### 3.5 Medição e Verificação
-O tempo é medido com `std::chrono::steady_clock`, restrito ao cálculo da imagem (sem incluir gravação em arquivo). Antes das medições, a versão sequencial é executada uma vez para aquecimento de cache e do escalonador. Cada configuração é executada várias vezes (por padrão, 5), e o tempo reportado é a média. Para verificar a correção, calcula-se um checksum (FNV-1a de 64 bits) sobre a imagem da versão sequencial e compara-se com o checksum da imagem produzida pela versão concorrente em cada execução; qualquer divergência é sinalizada no relatório.
+O tempo é medido com `std::chrono::steady_clock`, restrito ao cálculo da imagem (sem incluir gravação em arquivo). Antes das medições, a versão sequencial é executada uma vez para aquecimento de cache e do escalonador. Cada configuração é executada várias vezes (por padrão, 5), reportando-se a média e o desvio padrão. Para verificar a correção, calcula-se um checksum (FNV-1a de 64 bits byte a byte) sobre a imagem da versão sequencial e compara-se com o checksum da imagem produzida pela versão concorrente em cada execução; qualquer divergência é sinalizada no relatório.
 
 ```cpp
 template <typename F>
@@ -134,24 +134,35 @@ double timeMs(F&& f) {
     return std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
 
-uint64_t checksum(const Image& img) {
-    uint64_t s = 1469598103934665603ULL;
-    for (uint16_t v : img) { s ^= v; s *= 1099511628211ULL; }
-    return s;
+inline uint64_t checksum(const Image& img) {
+    uint64_t hash = FNV1A_OFFSET_BASIS;
+    for (uint16_t v : img) {
+        hash ^= static_cast<uint8_t>(v & 0xFFu);
+        hash *= FNV1A_PRIME;
+        hash ^= static_cast<uint8_t>((v >> 8) & 0xFFu);
+        hash *= FNV1A_PRIME;
+    }
+    return hash;
 }
 ```
 
-#### Compilação
-- **CMake (recomendado):**
+#### Compilação e Testes
+- **CMake (recomendado):** caso o SQLite3 não esteja instalado no sistema, o `CMakeLists.txt` baixa automaticamente a amalgamação oficial (SQLite 3.54.1 com verificação `SHA3-256`) via `FetchContent`:
   ```bash
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
   cmake --build build --config Release
+  ctest --test-dir build --output-on-failure
   ```
 - **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/mandelbrot.cpp -lsqlite3 -o mandelbrot`
 - **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/mandelbrot.cpp sqlite3.lib`
 
-#### Persistência em SQLite
-Ao final de cada execução, os dados da sessão, as médias por quantidade de threads e os tempos individuais de cada repetição são gravados automaticamente em `results/mandelbrot_results.db` (ou em outro caminho via `--db <caminho.db>`). Caso deseje executar sem gravar no banco, utilize `--no-db`.
+#### Persistência em SQLite, CSV e Geração de Gráficos
+Ao final de cada execução, os dados da sessão, as médias e desvios padrão por quantidade de threads e os tempos individuais de cada repetição são gravados automaticamente em `results/mandelbrot_results.db` (ou em outro caminho via `--db <caminho.db>`). Caso deseje executar sem gravar no banco, utilize `--no-db`, e para exportar a tabela consolidada em CSV utilize `--csv <caminho.csv>`.
+
+Com os resultados gravados, o script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py) gera `results/tabela_resultados.csv` e `results/grafico_speedup.png` (requer `matplotlib`):
+```bash
+python scripts/gerar_grafico.py
+```
 
 ### 3.6 Ambiente Experimental
 **Tabela 1:** Especificações do ambiente de teste

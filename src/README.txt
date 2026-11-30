@@ -1,27 +1,27 @@
 PASTA: src/
-FINALIDADE: Código-fonte em C++17 do projeto.
+FINALIDADE: Codigo-fonte em C++17 do projeto.
 
-ARQUIVOS QUE FICARÃO AQUI DENTRO:
-- main.cpp:
-  Ponto de entrada do programa. Orquestra a fase de aquecimento (warmup),
-  as baterias de testes sequencial e concorrente (com 1, 2, 4, 8... threads)
-  e imprime a tabela comparativa final de resultados.
-
+ARQUIVOS PRESENTES:
 - mandelbrot.hpp:
-  Cabeçalho compartilhado contendo as constantes geométricas e de resolução
-  (WIDTH = 1920, HEIGHT = 1080, MAX_ITER = 2000, limites Re e Im) e as assinaturas
-  das funções.
+  Modulo header-only com as constantes de configuracao (WIDTH = 1920,
+  HEIGHT = 1080, MAX_ITER = 2000, limites Re e Im), funcoes puras de calculo
+  do conjunto de Mandelbrot (versao sequencial e concorrente via std::thread
+  + std::atomic<int>), medicao de tempo (std::chrono::steady_clock), checksum
+  FNV-1a de 64 bits, estatisticas (media e desvio padrao) e parser de CLI.
 
-- mandelbrot_serial.cpp:
-  Implementação de referência estritamente sequencial (single-thread), processando
-  as linhas da imagem de forma linear.
+- mandelbrot.cpp:
+  Ponto de entrada do programa. Orquestra o aquecimento (warmup), as baterias
+  de testes sequencial e concorrente (1, 2, 4, 8... ate hardware_concurrency),
+  imprime a tabela comparativa no terminal, persiste os dados em SQLite e
+  permite exportacao opcional para CSV (--csv).
 
-- mandelbrot_parallel.cpp:
-  Implementação concorrente utilizando std::thread com distribuição dinâmica de
-  linhas através de um contador atômico (std::atomic<int> com fetch_add), evitando
-  condições de corrida sem necessidade de mutex.
+- database.hpp:
+  Camada de persistencia atomica em SQLite3 com RAII, prepared statements e
+  suporte a caminhos UTF-8, gravando sessoes, resultados consolidados e
+  execucoes individuais.
 
-- utils.hpp:
-  Funções auxiliares para medição de tempo de alta precisão (std::chrono::steady_clock)
-  e cálculo do hash de integridade FNV-1a de 64 bits (checksum) para validar que
-  o resultado paralelo é idêntico ao sequencial.
+TESTES AUTOMATIZADOS:
+- ../tests/mandelbrot_tests.cpp:
+  Suite de testes unitarios integrada ao CTest validando calculo de pontos,
+  equivalencia serial vs. paralelo, checksum FNV-1a, estatisticas, parser de
+  CLI e persistencia/integridade referencial no SQLite.

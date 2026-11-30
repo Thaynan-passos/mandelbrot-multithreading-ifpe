@@ -1,0 +1,5 @@
+Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido
+1,3377.65,97.58,1.02,1.02,sim
+2,1776.40,37.82,1.93,0.97,sim
+4,969.57,42.77,3.54,0.88,sim
+8,581.79,5.91,5.90,0.74,sim
