@@ -1,5 +1,9 @@
-Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido
-1,3377.65,97.58,1.02,1.02,sim
-2,1776.40,37.82,1.93,0.97,sim
-4,969.57,42.77,3.54,0.88,sim
-8,581.79,5.91,5.90,0.74,sim
+Hardware,Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido
+Nao informado,1,3377.65,97.58,1.02,1.02,sim
+Nao informado,2,1776.40,37.82,1.93,0.97,sim
+Nao informado,4,969.57,42.77,3.54,0.88,sim
+Nao informado,8,581.79,5.91,5.90,0.74,sim
+CPU-Local-8T,1,5092.13,756.42,0.66,0.66,sim
+CPU-Local-8T,2,1874.16,170.34,1.79,0.89,sim
+CPU-Local-8T,4,1087.23,91.70,3.08,0.77,sim
+CPU-Local-8T,8,685.22,44.60,4.89,0.61,sim

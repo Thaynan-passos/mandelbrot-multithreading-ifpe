@@ -22,10 +22,16 @@ constexpr int DEFAULT_HEIGHT = 1080;
 constexpr int DEFAULT_MAX_ITER = 2000;
 constexpr int DEFAULT_NUM_RUNS = 5;
 
-constexpr double DEFAULT_X_MIN = -2.2;
-constexpr double DEFAULT_X_MAX = 1.0;
-constexpr double DEFAULT_Y_MIN = -1.0;
-constexpr double DEFAULT_Y_MAX = 1.0;
+constexpr double DEFAULT_CENTER_X = -0.6;
+constexpr double DEFAULT_CENTER_Y = 0.0;
+constexpr double DEFAULT_SCALE = 1.0;
+constexpr double DEFAULT_ASPECT_RATIO =
+    static_cast<double>(DEFAULT_WIDTH) / static_cast<double>(DEFAULT_HEIGHT);
+
+constexpr double DEFAULT_X_MIN = DEFAULT_CENTER_X - DEFAULT_SCALE * DEFAULT_ASPECT_RATIO;
+constexpr double DEFAULT_X_MAX = DEFAULT_CENTER_X + DEFAULT_SCALE * DEFAULT_ASPECT_RATIO;
+constexpr double DEFAULT_Y_MIN = DEFAULT_CENTER_Y - DEFAULT_SCALE;
+constexpr double DEFAULT_Y_MAX = DEFAULT_CENTER_Y + DEFAULT_SCALE;
 
 constexpr double ESCAPE_RADIUS_SQUARED = 4.0;
 constexpr unsigned FALLBACK_HARDWARE_THREADS = 8u;
@@ -44,6 +50,27 @@ struct RenderConfig {
     double xMax = DEFAULT_X_MAX;
     double yMin = DEFAULT_Y_MIN;
     double yMax = DEFAULT_Y_MAX;
+
+    static RenderConfig fromViewport(int w, int h, int iter,
+                                     double centerX = DEFAULT_CENTER_X,
+                                     double centerY = DEFAULT_CENTER_Y,
+                                     double scale = DEFAULT_SCALE) {
+        const int safeW = std::max(1, w);
+        const int safeH = std::max(1, h);
+        const int safeIter = std::max(1, iter);
+        const double safeScale = (scale > 0.0) ? scale : DEFAULT_SCALE;
+        const double aspect = static_cast<double>(safeW) / static_cast<double>(safeH);
+
+        RenderConfig cfg;
+        cfg.width = safeW;
+        cfg.height = safeH;
+        cfg.maxIter = safeIter;
+        cfg.xMin = centerX - safeScale * aspect;
+        cfg.xMax = centerX + safeScale * aspect;
+        cfg.yMin = centerY - safeScale;
+        cfg.yMax = centerY + safeScale;
+        return cfg;
+    }
 };
 
 struct TimingStats {
@@ -56,8 +83,11 @@ struct TimingStats {
 struct CliOptions {
     std::filesystem::path dbPath;
     std::filesystem::path csvPath;
+    std::filesystem::path imagePath;
+    std::string hardwareLabel;
     bool saveToDb = true;
     bool saveToCsv = false;
+    bool saveImage = false;
     bool showHelp = false;
 };
 
@@ -273,6 +303,33 @@ inline bool parseArgs(int argc, const char* const argv[], CliOptions& opts,
             }
             opts.csvPath = std::filesystem::u8path(pathValue);
             opts.saveToCsv = true;
+            continue;
+        }
+        if (arg == "--image") {
+            if (i + 1 >= argc || argv[i + 1] == nullptr) {
+                errOut << "Erro: o parametro --image exige um caminho de arquivo.\n";
+                return false;
+            }
+            const std::string pathValue = argv[++i];
+            if (!isValidCliPathValue(pathValue)) {
+                errOut << "Erro: o caminho informado para --image e invalido ou vazio.\n";
+                return false;
+            }
+            opts.imagePath = std::filesystem::u8path(pathValue);
+            opts.saveImage = true;
+            continue;
+        }
+        if (arg == "--hardware") {
+            if (i + 1 >= argc || argv[i + 1] == nullptr) {
+                errOut << "Erro: o parametro --hardware exige um nome de configuracao.\n";
+                return false;
+            }
+            const std::string labelValue = argv[++i];
+            if (!isValidCliPathValue(labelValue)) {
+                errOut << "Erro: o rotulo informado para --hardware e invalido ou vazio.\n";
+                return false;
+            }
+            opts.hardwareLabel = labelValue;
             continue;
         }
 

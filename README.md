@@ -54,7 +54,7 @@ Assim, mesmo uma pequena fração sequencial limita o ganho total. A Lei de Gust
 ## 3. METODOLOGIA E DESENVOLVIMENTO
 
 ### 3.1 Descrição do Problema
-O problema consiste em calcular, para uma imagem de 1920×1080 pixels, o número de iterações de cada ponto da região retangular do plano complexo definida por $\text{Re}(c) \in [-2.2; 1.0]$ e $\text{Im}(c) \in [-1.0; 1.0]$, com `MAX_ITER = 2000`. O resultado é armazenado em um vetor de inteiros de 16 bits, com um valor por pixel.
+O problema consiste em calcular, para uma imagem de 1920×1080 pixels (proporção 16:9), o número de iterações de cada ponto da região retangular do plano complexo definida por um *viewport* proporcional centralizado em `(-0.6, 0.0)` com `scale = 1.0` e `aspectRatio = WIDTH / HEIGHT`, resultando em $\text{Re}(c) \in [-2.3778; 1.1778]$ e $\text{Im}(c) \in [-1.0; 1.0]$, com `MAX_ITER = 2000`. Esse ajuste pela razão de aspecto evita distorção horizontal caso a imagem seja exportada. O resultado é armazenado em um vetor de inteiros de 16 bits, com um valor por pixel.
 
 ### 3.2 Função Comum de Cálculo
 As duas versões utilizam exatamente as mesmas funções de cálculo, de modo que a única diferença entre elas é a forma de percorrer as linhas da imagem.
@@ -156,12 +156,21 @@ inline uint64_t checksum(const Image& img) {
 - **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/mandelbrot.cpp -lsqlite3 -o mandelbrot`
 - **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/mandelbrot.cpp sqlite3.lib`
 
-#### Persistência em SQLite, CSV e Geração de Gráficos
-Ao final de cada execução, os dados da sessão, as médias e desvios padrão por quantidade de threads e os tempos individuais de cada repetição são gravados automaticamente em `results/mandelbrot_results.db` (ou em outro caminho via `--db <caminho.db>`). Caso deseje executar sem gravar no banco, utilize `--no-db`, e para exportar a tabela consolidada em CSV utilize `--csv <caminho.csv>`.
+#### Persistência em SQLite, CSV, Imagem BMP e Comparação Multi-Hardware
+Ao final de cada execução, os dados da sessão (incluindo o identificador `--hardware "<modelo>"`), as médias e desvios padrão por quantidade de threads e os tempos individuais de cada repetição são gravados automaticamente em `results/mandelbrot_results.db` (ou em outro caminho via `--db <caminho.db>`). Caso deseje executar sem gravar no banco, utilize `--no-db`.
 
-Com os resultados gravados, o script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py) gera `results/tabela_resultados.csv` e `results/grafico_speedup.png` (requer `matplotlib`):
+Flags adicionais disponíveis no executável:
+- `--hardware "<modelo>"`: identifica a máquina/CPU testada no SQLite e no CSV (padrão: `CPU-<N>T`), permitindo comparar diferentes configurações de hardware.
+- `--csv <caminho.csv>`: exporta a tabela consolidada (com coluna `Hardware`) em formato CSV.
+- `--image <caminho.bmp>`: exporta, *após* as medições de tempo, uma imagem BMP 24 bits colorida por paleta 1D (LUT de 256 cores, interior preto) determinística entre diferentes hardwares e contagens de threads.
+
+Com os resultados gravados, o script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py) gera um painel triplo (**Tempo Médio ± Desvio**, **Speedup Real vs. Ideal** e **Eficiência %**) capaz de sobrepor uma ou múltiplas configurações de hardware (requer `matplotlib`):
 ```bash
-python scripts/gerar_grafico.py
+# Unica ou multiplas configuracoes presentes no SQLite:
+python scripts/gerar_grafico.py --compare-hardware
+
+# Comparacao direta a partir de multiplos CSVs:
+python scripts/gerar_grafico.py --csv results/hw_a.csv results/hw_b.csv --output results/comparativo.png
 ```
 
 ### 3.6 Ambiente Experimental
@@ -204,6 +213,12 @@ python scripts/gerar_grafico.py
 - **Balanceamento de carga:** A fila dinâmica evita que threads alocadas nas bordas da imagem fiquem ociosas aguardando threads responsáveis pelo centro.
 - **Frequência e temperatura:** Oscilações de *thermal throttling* em notebooks justificam a realização de múltiplas baterias de testes com extração de médias.
 - **Concorrência do SO:** Interferência do escalonador e processos concorrentes em segundo plano.
+
+### 4.3 Comparação Conceitual: CPU Multithreading vs. GPU (GLSL)
+Embora implementações baseadas em GPU (como *fragment shaders* em GLSL/OpenGL) alcancem renderização interativa em tempo real ao disparar milhares de execuções simultâneas por pixel, as duas abordagens ilustram paradigmas distintos de paralelismo:
+- **Modelo MIMD (CPU com `std::thread`) vs. SIMT (GPU):** Na CPU, cada thread do sistema operacional executa de forma independente, permitindo balanceamento dinâmico por linha via contador atômico (`fetch_add`). Na GPU, grupos de threads (*warps*/*wavefronts*) executam em passo sincronizado; quando pixels vizinhos na fronteira do fractal divergem em contagens de iterações muito diferentes, ocorre *warp divergence*, reduzindo a ocupação das unidades de execução.
+- **Precisão numérica e portabilidade:** A implementação em CPU com `double` (IEEE 754 de 64 bits) preserva precisão sob ampliações mais profundas e não depende de drivers gráficos ou suporte a FP64 em GPU (frequentemente limitado em hardware consumidor, onde *shaders* comuns usam `float` de 32 bits).
+- **Escopo de Sistemas Operacionais:** O processamento em CPU expõe diretamente o custo de criação de threads, escalonamento entre núcleos físicos/lógicos, contenção atômica e memória compartilhada pelo SO, atendendo ao objetivo experimental deste estudo.
 
 ---
 

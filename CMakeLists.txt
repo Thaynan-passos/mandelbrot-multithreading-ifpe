@@ -60,6 +60,7 @@ endif()
 add_executable(mandelbrot
     src/mandelbrot.cpp
     src/mandelbrot.hpp
+    src/image_export.hpp
     src/database.hpp
 )
 
@@ -80,6 +81,7 @@ enable_testing()
 add_executable(mandelbrot_tests
     tests/mandelbrot_tests.cpp
     src/mandelbrot.hpp
+    src/image_export.hpp
     src/database.hpp
 )
 

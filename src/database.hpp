@@ -31,6 +31,7 @@ struct ThreadResultRecord {
 
 struct SessionRecord {
     std::string executedAt;
+    std::string hardwareLabel = "Nao informado";
     int width = 0;
     int height = 0;
     int maxIter = 0;
@@ -81,6 +82,22 @@ public:
         if (rc != SQLITE_DONE) {
             throw std::runtime_error(std::string("Erro ao executar SQL: ") + sqlite3_errmsg(db_));
         }
+    }
+
+    bool stepRow() {
+        int rc = sqlite3_step(stmt_);
+        if (rc == SQLITE_ROW) {
+            return true;
+        }
+        if (rc == SQLITE_DONE) {
+            return false;
+        }
+        throw std::runtime_error(std::string("Erro ao consultar SQL: ") + sqlite3_errmsg(db_));
+    }
+
+    std::string columnText(int index) const {
+        const unsigned char* text = sqlite3_column_text(stmt_, index);
+        return text ? reinterpret_cast<const char*>(text) : std::string();
     }
 
     void reset() {
@@ -172,11 +189,33 @@ private:
         }
     }
 
+    bool hasColumn(const std::string& tableName, const std::string& columnName) {
+        const std::string pragmaSql = "PRAGMA table_info(" + tableName + ");";
+        Statement stmt(db_, pragmaSql.c_str());
+        while (stmt.stepRow()) {
+            // Na saida de PRAGMA table_info, a coluna 1 contem o nome da coluna
+            if (stmt.columnText(1) == columnName) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void ensureSchemaMigrations() {
+        if (!hasColumn("benchmark_sessions", "hardware_label")) {
+            exec("ALTER TABLE benchmark_sessions ADD COLUMN hardware_label TEXT NOT NULL DEFAULT 'Nao informado';");
+        }
+        if (!hasColumn("benchmark_results", "std_dev_ms")) {
+            exec("ALTER TABLE benchmark_results ADD COLUMN std_dev_ms REAL NOT NULL DEFAULT 0.0;");
+        }
+    }
+
     void initSchema() {
         exec(R"sql(
             CREATE TABLE IF NOT EXISTS benchmark_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 executed_at TEXT NOT NULL,
+                hardware_label TEXT NOT NULL DEFAULT 'Nao informado',
                 width INTEGER NOT NULL,
                 height INTEGER NOT NULL,
                 max_iter INTEGER NOT NULL,
@@ -210,24 +249,29 @@ private:
                 FOREIGN KEY (session_id) REFERENCES benchmark_sessions(id) ON DELETE CASCADE
             );
         )sql");
+        ensureSchemaMigrations();
     }
 
     int64_t insertSession(const SessionRecord& session) {
         Statement stmt(db_, R"sql(
             INSERT INTO benchmark_sessions (
-                executed_at, width, height, max_iter, num_runs,
+                executed_at, hardware_label, width, height, max_iter, num_runs,
                 hardware_threads, serial_avg_ms, expected_checksum
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
         )sql");
 
+        const std::string hwLabel =
+            session.hardwareLabel.empty() ? std::string("Nao informado") : session.hardwareLabel;
+
         stmt.bindText(1, session.executedAt);
-        stmt.bindInt(2, session.width);
-        stmt.bindInt(3, session.height);
-        stmt.bindInt(4, session.maxIter);
-        stmt.bindInt(5, session.numRuns);
-        stmt.bindInt64(6, static_cast<int64_t>(session.hardwareThreads));
-        stmt.bindDouble(7, session.serialAvgMs);
-        stmt.bindText(8, std::to_string(session.expectedChecksum));
+        stmt.bindText(2, hwLabel);
+        stmt.bindInt(3, session.width);
+        stmt.bindInt(4, session.height);
+        stmt.bindInt(5, session.maxIter);
+        stmt.bindInt(6, session.numRuns);
+        stmt.bindInt64(7, static_cast<int64_t>(session.hardwareThreads));
+        stmt.bindDouble(8, session.serialAvgMs);
+        stmt.bindText(9, std::to_string(session.expectedChecksum));
         stmt.stepDone();
 
         return sqlite3_last_insert_rowid(db_);

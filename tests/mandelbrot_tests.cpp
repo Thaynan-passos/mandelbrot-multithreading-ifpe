@@ -1,4 +1,5 @@
 #include "database.hpp"
+#include "image_export.hpp"
 #include "mandelbrot.hpp"
 
 #include <sqlite3.h>
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -105,6 +107,28 @@ public:
         const int rc = sqlite3_step(stmt);
         if (rc == SQLITE_ROW) {
             value = sqlite3_column_double(stmt, 0);
+        } else {
+            sqlite3_finalize(stmt);
+            throw std::runtime_error("Consulta nao retornou linha esperada.");
+        }
+        sqlite3_finalize(stmt);
+        return value;
+    }
+
+    std::string queryText(const char* sql) const {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            throw std::runtime_error(std::string("Erro ao preparar consulta: ") +
+                                     sqlite3_errmsg(db_));
+        }
+
+        std::string value;
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) {
+            const unsigned char* text = sqlite3_column_text(stmt, 0);
+            if (text != nullptr) {
+                value = reinterpret_cast<const char*>(text);
+            }
         } else {
             sqlite3_finalize(stmt);
             throw std::runtime_error("Consulta nao retornou linha esperada.");
@@ -310,6 +334,7 @@ void testDatabasePersistenceAndUtf8() {
 
     mandelbrot_db::SessionRecord session;
     session.executedAt = "2026-11-30T18:00:00Z";
+    session.hardwareLabel = "CPU-Teste-4T";
     session.width = 64;
     session.height = 48;
     session.maxIter = 200;
@@ -335,6 +360,8 @@ void testDatabasePersistenceAndUtf8() {
     SqliteHandle conn(dbPath);
     expectTrue(conn.queryInt("SELECT COUNT(*) FROM benchmark_sessions;") == 1,
                "Deve existir 1 sessao gravada");
+    expectTrue(conn.queryText("SELECT hardware_label FROM benchmark_sessions;") == "CPU-Teste-4T",
+               "hardware_label gravado nao confere");
     expectTrue(conn.queryInt("SELECT COUNT(*) FROM benchmark_results;") == 2,
                "Devem existir 2 resultados consolidados gravados");
     expectTrue(conn.queryInt("SELECT COUNT(*) FROM benchmark_runs;") == 4,
@@ -353,6 +380,221 @@ void testDatabasePersistenceAndUtf8() {
                "ON DELETE CASCADE deve limpar benchmark_runs");
 }
 
+std::vector<uint8_t> readBinaryFile(const std::filesystem::path& filePath) {
+    std::ifstream in(filePath, std::ios::binary);
+    expectTrue(in.is_open(), "Nao foi possivel abrir arquivo binario para leitura no teste");
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),
+                                std::istreambuf_iterator<char>());
+}
+
+void testViewportAspectRatio() {
+    const mandelbrot::RenderConfig fullHd =
+        mandelbrot::RenderConfig::fromViewport(1920, 1080, 2000);
+    const double ratioFullHd =
+        (fullHd.xMax - fullHd.xMin) / (fullHd.yMax - fullHd.yMin);
+    expectTrue(nearlyEqual(ratioFullHd, 1920.0 / 1080.0),
+               "Proporcao 1920x1080 deve corresponder a 16:9");
+
+    const mandelbrot::RenderConfig zoomed =
+        mandelbrot::RenderConfig::fromViewport(1280, 720, 500, -0.75, 0.1, 0.5);
+    expectTrue(nearlyEqual(zoomed.yMin, -0.4) && nearlyEqual(zoomed.yMax, 0.6),
+               "Limites verticais do zoom nao conferem");
+    const double ratioHd =
+        (zoomed.xMax - zoomed.xMin) / (zoomed.yMax - zoomed.yMin);
+    expectTrue(nearlyEqual(ratioHd, 1280.0 / 720.0),
+               "Proporcao 1280x720 deve corresponder a 16:9");
+
+    const mandelbrot::RenderConfig clamped =
+        mandelbrot::RenderConfig::fromViewport(0, -10, 0, 0.0, 0.0, -2.0);
+    expectTrue(clamped.width == 1 && clamped.height == 1 && clamped.maxIter == 1,
+               "Dimensoes e iteracoes nao positivas devem ser ajustadas para 1");
+    expectTrue(nearlyEqual(clamped.yMax - clamped.yMin, 2.0 * mandelbrot::DEFAULT_SCALE),
+               "Escala nao positiva deve recorrer a DEFAULT_SCALE");
+}
+
+void testBmpExportFormatAndDeterminism() {
+    const std::filesystem::path baseTemp =
+        std::filesystem::temp_directory_path() / "mandelbrot_bmp_tests";
+    TempDirGuard guard(baseTemp);
+
+    // 1. Verifica cabecalho, padding (5x3 -> row=15 bytes, padded=16 bytes) e pixel interior preto
+    const std::filesystem::path smallBmp = baseTemp / "small.bmp";
+    mandelbrot::Image smallImg(5 * 3, 10);
+    smallImg[0] = 50; // (x=0, y=0) = interior -> ultima linha no BMP bottom-up
+    mandelbrot_img::exportBmp24(smallBmp, smallImg, 5, 3, 50);
+
+    const std::vector<uint8_t> smallBytes = readBinaryFile(smallBmp);
+    expectTrue(smallBytes.size() == 54 + 16 * 3,
+               "Tamanho do BMP 5x3 com padding de 4 bytes deve ser 102 bytes");
+    expectTrue(smallBytes[0] == static_cast<uint8_t>('B') &&
+                   smallBytes[1] == static_cast<uint8_t>('M'),
+               "Assinatura BM invalida no cabecalho BMP");
+
+    const size_t topRowOffset = 54 + 2 * 16; // Linha y=0 fica no topo (ultima gravada)
+    expectTrue(smallBytes[topRowOffset] == 0 &&
+                   smallBytes[topRowOffset + 1] == 0 &&
+                   smallBytes[topRowOffset + 2] == 0,
+               "Pixel no interior do conjunto deve ser preto (0,0,0)");
+    expectTrue(smallBytes[topRowOffset + 3] != 0 ||
+                   smallBytes[topRowOffset + 4] != 0 ||
+                   smallBytes[topRowOffset + 5] != 0,
+               "Pixel fora do conjunto deve receber cor da paleta LUT");
+
+    // 2. Verifica determinismo bit-a-bit entre execucao com 1 e 4 threads
+    const mandelbrot::RenderConfig cfg =
+        mandelbrot::RenderConfig::fromViewport(32, 24, 200);
+    const size_t totalPixels = static_cast<size_t>(cfg.width) * static_cast<size_t>(cfg.height);
+
+    mandelbrot::Image img1(totalPixels, 0);
+    mandelbrot::Image img4(totalPixels, 0);
+    mandelbrot::mandelbrotParallel(img1, 1u, cfg);
+    mandelbrot::mandelbrotParallel(img4, 4u, cfg);
+
+    const std::filesystem::path bmp1Path = baseTemp / "fractal_1t.bmp";
+    const std::filesystem::path bmp4Path = baseTemp / "fractal_4t.bmp";
+    mandelbrot_img::exportBmp24(bmp1Path, img1, cfg.width, cfg.height, cfg.maxIter);
+    mandelbrot_img::exportBmp24(bmp4Path, img4, cfg.width, cfg.height, cfg.maxIter);
+
+    expectTrue(readBinaryFile(bmp1Path) == readBinaryFile(bmp4Path),
+               "BMP exportado deve ser identico byte a byte independente do numero de threads");
+}
+
+void testParseArgsImageAndHardware() {
+    {
+        const char* argv[] = {
+            "mandelbrot", "--image", "fractal.bmp", "--hardware", "Intel Core i7-12700H"
+        };
+        mandelbrot::CliOptions opts;
+        std::ostringstream err;
+        expectTrue(mandelbrot::parseArgs(5, argv, opts, err),
+                   "Flags --image e --hardware validas devem ter sucesso");
+        expectTrue(opts.saveImage &&
+                       opts.imagePath == std::filesystem::path("fractal.bmp") &&
+                       opts.hardwareLabel == "Intel Core i7-12700H",
+                   "Valores de --image e --hardware nao foram armazenados corretamente");
+    }
+
+    {
+        const char* argv[] = {"mandelbrot", "--image"};
+        mandelbrot::CliOptions opts;
+        std::ostringstream err;
+        expectTrue(!mandelbrot::parseArgs(2, argv, opts, err) && !err.str().empty(),
+                   "--image sem valor deve falhar");
+    }
+
+    {
+        const char* argv[] = {"mandelbrot", "--image", ""};
+        mandelbrot::CliOptions opts;
+        std::ostringstream err;
+        expectTrue(!mandelbrot::parseArgs(3, argv, opts, err) && !err.str().empty(),
+                   "--image vazio deve falhar");
+    }
+
+    {
+        const char* argv[] = {"mandelbrot", "--hardware"};
+        mandelbrot::CliOptions opts;
+        std::ostringstream err;
+        expectTrue(!mandelbrot::parseArgs(2, argv, opts, err) && !err.str().empty(),
+                   "--hardware sem valor deve falhar");
+    }
+
+    {
+        const char* argv[] = {"mandelbrot", "--hardware", ""};
+        mandelbrot::CliOptions opts;
+        std::ostringstream err;
+        expectTrue(!mandelbrot::parseArgs(3, argv, opts, err) && !err.str().empty(),
+                   "--hardware vazio deve falhar");
+    }
+}
+
+void testDatabaseLegacyMigration() {
+    const std::filesystem::path baseTemp =
+        std::filesystem::temp_directory_path() / "mandelbrot_legacy_migration";
+    TempDirGuard guard(baseTemp);
+    const std::filesystem::path dbPath = baseTemp / "legacy.db";
+
+    // Cria schema legado sem hardware_label e sem std_dev_ms
+    {
+        SqliteHandle legacyConn(dbPath);
+        legacyConn.exec(R"sql(
+            CREATE TABLE benchmark_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                executed_at TEXT NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                max_iter INTEGER NOT NULL,
+                num_runs INTEGER NOT NULL,
+                hardware_threads INTEGER NOT NULL,
+                serial_avg_ms REAL NOT NULL,
+                expected_checksum TEXT NOT NULL
+            );
+            CREATE TABLE benchmark_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                threads INTEGER NOT NULL,
+                avg_time_ms REAL NOT NULL,
+                speedup REAL NOT NULL,
+                efficiency REAL NOT NULL,
+                is_valid INTEGER NOT NULL
+            );
+            CREATE TABLE benchmark_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                mode TEXT NOT NULL,
+                threads INTEGER NOT NULL,
+                run_index INTEGER NOT NULL,
+                elapsed_ms REAL NOT NULL,
+                checksum TEXT NOT NULL,
+                is_valid INTEGER NOT NULL
+            );
+            INSERT INTO benchmark_sessions (
+                executed_at, width, height, max_iter, num_runs,
+                hardware_threads, serial_avg_ms, expected_checksum
+            ) VALUES ('2026-11-30T19:00:00Z', 1920, 1080, 2000, 5, 8, 3430.42, '12345');
+            INSERT INTO benchmark_results (
+                session_id, threads, avg_time_ms, speedup, efficiency, is_valid
+            ) VALUES (1, 8, 581.79, 5.90, 0.74, 1);
+        )sql");
+    }
+
+    // Abre via BenchmarkDatabase (deve migrar sem perder dados) e grava nova sessao
+    mandelbrot_db::SessionRecord newSession;
+    newSession.executedAt = "2026-12-01T19:00:00Z";
+    newSession.hardwareLabel = "AMD Ryzen 7 5800H";
+    newSession.width = 1920;
+    newSession.height = 1080;
+    newSession.maxIter = 2000;
+    newSession.numRuns = 5;
+    newSession.hardwareThreads = 16u;
+    newSession.serialAvgMs = 2500.0;
+    newSession.expectedChecksum = 99999ULL;
+    newSession.results.push_back({16u, 250.0, 1.25, 10.0, 0.625, true});
+
+    {
+        mandelbrot_db::BenchmarkDatabase db(dbPath);
+        const int64_t newId = db.saveSession(newSession);
+        expectTrue(newId == 2, "Nova sessao apos migracao deve receber id = 2");
+    }
+
+    SqliteHandle checkConn(dbPath);
+    expectTrue(checkConn.queryInt("SELECT COUNT(*) FROM benchmark_sessions;") == 2,
+               "Sessao legada deve ser preservada junto com a nova sessao");
+    expectTrue(checkConn.queryText("SELECT hardware_label FROM benchmark_sessions WHERE id = 1;") ==
+                   "Nao informado",
+               "Sessao legada deve receber hardware_label padrao 'Nao informado'");
+    expectTrue(checkConn.queryText("SELECT hardware_label FROM benchmark_sessions WHERE id = 2;") ==
+                   "AMD Ryzen 7 5800H",
+               "Nova sessao deve manter hardware_label gravado");
+    expectTrue(nearlyEqual(checkConn.queryDouble(
+                               "SELECT std_dev_ms FROM benchmark_results WHERE session_id = 1;"),
+                           0.0),
+               "Resultado legado deve receber std_dev_ms = 0.0");
+    expectTrue(nearlyEqual(checkConn.queryDouble(
+                               "SELECT std_dev_ms FROM benchmark_results WHERE session_id = 2;"),
+                           1.25),
+               "Novo resultado deve preservar std_dev_ms = 1.25");
+}
+
 } // namespace
 
 int main() {
@@ -368,7 +610,11 @@ int main() {
         {"testStatsAndZeroDivisionGuard", testStatsAndZeroDivisionGuard},
         {"testBuildThreadCounts", testBuildThreadCounts},
         {"testParseArgs", testParseArgs},
-        {"testDatabasePersistenceAndUtf8", testDatabasePersistenceAndUtf8}
+        {"testDatabasePersistenceAndUtf8", testDatabasePersistenceAndUtf8},
+        {"testViewportAspectRatio", testViewportAspectRatio},
+        {"testBmpExportFormatAndDeterminism", testBmpExportFormatAndDeterminism},
+        {"testParseArgsImageAndHardware", testParseArgsImageAndHardware},
+        {"testDatabaseLegacyMigration", testDatabaseLegacyMigration}
     };
 
     int passed = 0;

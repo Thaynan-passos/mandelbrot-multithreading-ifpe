@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "database.hpp"
+#include "image_export.hpp"
 #include "mandelbrot.hpp"
 
 namespace {
@@ -31,6 +32,34 @@ std::string currentIsoTimestamp() {
     return oss.str();
 }
 
+std::string resolveDefaultHardwareLabel(unsigned maxThreads) {
+    return "CPU-" + std::to_string(maxThreads) + "T";
+}
+
+std::string escapeCsvField(const std::string& field) {
+    const bool needsQuotes =
+        field.find(',') != std::string::npos ||
+        field.find('"') != std::string::npos ||
+        field.find('\n') != std::string::npos ||
+        field.find('\r') != std::string::npos;
+
+    if (!needsQuotes) {
+        return field;
+    }
+
+    std::string escaped;
+    escaped.reserve(field.size() + 2);
+    escaped.push_back('"');
+    for (char ch : field) {
+        if (ch == '"') {
+            escaped.push_back('"');
+        }
+        escaped.push_back(ch);
+    }
+    escaped.push_back('"');
+    return escaped;
+}
+
 void exportResultsToCsv(const std::filesystem::path& csvPath,
                         const mandelbrot_db::SessionRecord& session) {
     if (csvPath.has_parent_path()) {
@@ -43,10 +72,12 @@ void exportResultsToCsv(const std::filesystem::path& csvPath,
                                  csvPath.filename().string() + "' para escrita.");
     }
 
-    out << "Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido\n";
+    const std::string escapedHw = escapeCsvField(session.hardwareLabel);
+    out << "Hardware,Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido\n";
     out << std::fixed << std::setprecision(2);
     for (const auto& res : session.results) {
-        out << res.threads << ','
+        out << escapedHw << ','
+            << res.threads << ','
             << res.avgTimeMs << ','
             << res.stdDevMs << ','
             << res.speedup << ','
@@ -62,23 +93,32 @@ void exportResultsToCsv(const std::filesystem::path& csvPath,
 
 void printUsage(const char* programName) {
     std::cout << "Uso: " << programName
-              << " [--db <caminho.db>] [--csv <caminho.csv>] [--no-db] [--help]\n"
-              << "  --db <caminho>   Define o arquivo SQLite de saida (padrao: results/mandelbrot_results.db)\n"
-              << "  --csv <caminho>  Exporta a tabela consolidada em formato CSV\n"
-              << "  --no-db          Executa o benchmark sem gravar no SQLite\n"
-              << "  --help, -h       Exibe esta ajuda\n";
+              << " [--hardware <modelo>] [--db <caminho.db>] [--csv <caminho.csv>]"
+              << " [--image <caminho.bmp>] [--no-db] [--help]\n"
+              << "  --hardware <modelo>  Identifica a configuracao de hardware (padrao: CPU-<N>T)\n"
+              << "  --db <caminho>       Define o arquivo SQLite de saida (padrao: results/mandelbrot_results.db)\n"
+              << "  --csv <caminho>      Exporta a tabela consolidada em formato CSV\n"
+              << "  --image <caminho>    Exporta a imagem colorida do fractal em BMP 24 bits\n"
+              << "  --no-db              Executa o benchmark sem gravar no SQLite\n"
+              << "  --help, -h           Exibe esta ajuda\n";
 }
 
 } // namespace
 
 int main(int argc, char* argv[]) {
-    const mandelbrot::RenderConfig cfg{};
+    const mandelbrot::RenderConfig cfg = mandelbrot::RenderConfig::fromViewport(
+        mandelbrot::DEFAULT_WIDTH,
+        mandelbrot::DEFAULT_HEIGHT,
+        mandelbrot::DEFAULT_MAX_ITER
+    );
+
     mandelbrot::CliOptions opts;
     opts.dbPath = mandelbrot::resolveDefaultDbPath();
 
     if (!mandelbrot::parseArgs(argc, argv, opts, std::cerr)) {
         std::cerr << "Uso: " << argv[0]
-                  << " [--db <caminho.db>] [--csv <caminho.csv>] [--no-db] [--help]\n";
+                  << " [--hardware <modelo>] [--db <caminho.db>] [--csv <caminho.csv>]"
+                  << " [--image <caminho.bmp>] [--no-db] [--help]\n";
         return 1;
     }
     if (opts.showHelp) {
@@ -96,10 +136,16 @@ int main(int argc, char* argv[]) {
         maxThreads = mandelbrot::FALLBACK_HARDWARE_THREADS;
     }
 
+    const std::string hardwareLabel =
+        opts.hardwareLabel.empty() ? resolveDefaultHardwareLabel(maxThreads) : opts.hardwareLabel;
+
     std::cout << "===========================================================================\n";
     std::cout << "BENCHMARK CONJUNTO DE MANDELBROT (C++17)\n";
+    std::cout << "Hardware: " << hardwareLabel << "\n";
     std::cout << "Resolucao: " << cfg.width << "x" << cfg.height
               << " | MAX_ITER: " << cfg.maxIter << "\n";
+    std::cout << "Dominio complexo: Re [" << cfg.xMin << ", " << cfg.xMax
+              << "] | Im [" << cfg.yMin << ", " << cfg.yMax << "]\n";
     std::cout << "Threads logicas detectadas (hardware_concurrency): " << maxThreads << "\n";
     std::cout << "Execucoes por configuracao: " << mandelbrot::DEFAULT_NUM_RUNS << "\n";
     std::cout << "===========================================================================\n\n";
@@ -111,6 +157,7 @@ int main(int argc, char* argv[]) {
 
     mandelbrot_db::SessionRecord session;
     session.executedAt = currentIsoTimestamp();
+    session.hardwareLabel = hardwareLabel;
     session.width = cfg.width;
     session.height = cfg.height;
     session.maxIter = cfg.maxIter;
@@ -233,6 +280,18 @@ int main(int argc, char* argv[]) {
             std::cout << "Dados exportados em CSV: " << opts.csvPath.string() << "\n";
         } catch (const std::exception& ex) {
             std::cerr << "\nErro ao exportar CSV: " << ex.what() << "\n";
+            return 1;
+        }
+    }
+
+    if (opts.saveImage) {
+        try {
+            mandelbrot_img::exportBmp24(opts.imagePath, imgParallel,
+                                        cfg.width, cfg.height, cfg.maxIter);
+            std::cout << "Imagem do fractal exportada em BMP: "
+                      << opts.imagePath.string() << "\n";
+        } catch (const std::exception& ex) {
+            std::cerr << "\nErro ao exportar imagem BMP: " << ex.what() << "\n";
             return 1;
         }
     }
