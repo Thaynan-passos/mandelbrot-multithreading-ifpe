@@ -156,6 +156,8 @@ inline uint64_t checksum(const Image& img) {
 - **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/mandelbrot.cpp -o mandelbrot`
 - **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/mandelbrot.cpp`
 
+Ao executar o programa, o terminal mostra cada repeticao sequencial e multithread com seu tempo, checksum e resultado da verificacao. Ao final, apresenta as medias, o desvio padrao, o speedup e a eficiencia de cada numero de threads.
+
 #### Exportação CSV, Imagem BMP e Comparação Multi-Hardware
 Flags adicionais disponíveis no executável:
 - `--hardware "<modelo>"`: identifica a máquina/CPU no CSV (padrão: `CPU-<N>T`), permitindo comparar diferentes configurações de hardware.

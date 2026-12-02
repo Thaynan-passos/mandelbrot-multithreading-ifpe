@@ -27,6 +27,23 @@ struct ThreadResult {
     bool isValid = false;
 };
 
+void printRunTableHeader() {
+    std::cout << std::left
+              << std::setw(12) << "Execucao"
+              << std::setw(18) << "Tempo (ms)"
+              << std::setw(22) << "Checksum"
+              << "Correto\n";
+    std::cout << "-------------------------------------------------------------\n";
+}
+
+void printRunDetails(int run, double elapsedMs, uint64_t runChecksum, bool isValid) {
+    std::cout << std::left
+              << std::setw(12) << run
+              << std::setw(18) << elapsedMs
+              << std::setw(22) << runChecksum
+              << (isValid ? "sim" : "NAO") << '\n';
+}
+
 std::string escapeCsvField(const std::string& field) {
     const bool needsQuotes =
         field.find(',') != std::string::npos ||
@@ -144,11 +161,17 @@ int main(int argc, char* argv[]) {
     mandelbrot::mandelbrotSerial(imgSerial, cfg);
     const uint64_t expectedChecksum = mandelbrot::checksum(imgSerial);
 
+    std::cout << std::fixed << std::setprecision(2);
     std::vector<ThreadResult> results;
 
     // 2. Medicao da Versao Sequencial
+    std::cout << "\n--- PROCESSAMENTO SEQUENCIAL ---\n";
+    std::cout << "Pixels processados: " << totalPixels << '\n';
+    printRunTableHeader();
+
     std::vector<double> serialSamples;
     serialSamples.reserve(static_cast<size_t>(mandelbrot::DEFAULT_NUM_RUNS));
+    bool serialCorrect = true;
 
     for (int run = 0; run < mandelbrot::DEFAULT_NUM_RUNS; ++run) {
         std::fill(imgSerial.begin(), imgSerial.end(), 0);
@@ -157,31 +180,32 @@ int main(int argc, char* argv[]) {
         });
         serialSamples.push_back(elapsed);
 
+        const uint64_t runChecksum = mandelbrot::checksum(imgSerial);
+        const bool valid = runChecksum == expectedChecksum;
+        serialCorrect = serialCorrect && valid;
+        printRunDetails(run + 1, elapsed, runChecksum, valid);
     }
 
     const mandelbrot::TimingStats serialStats = mandelbrot::computeTimingStats(serialSamples);
 
-    std::cout << std::fixed << std::setprecision(2);
-    std::cout << "\nTempo medio da versao sequencial: " << serialStats.meanMs
-              << " ms (desvio padrao: " << serialStats.stdDevMs << " ms)\n";
+    std::cout << "Resumo sequencial: media = " << serialStats.meanMs
+              << " ms | desvio padrao = " << serialStats.stdDevMs
+              << " ms | minimo = " << serialStats.minMs
+              << " ms | maximo = " << serialStats.maxMs
+              << " ms | correto = " << (serialCorrect ? "sim" : "NAO") << '\n';
     std::cout << "Checksum de referencia (FNV-1a): " << expectedChecksum << "\n\n";
 
     // 3. Definicao da lista de threads a testar (1, 2, 4, 8... ate maxThreads)
     const std::vector<unsigned> threadCounts = mandelbrot::buildThreadCounts(maxThreads);
 
-    // Cabecalho da Tabela 2
-    std::cout << "---------------------------------------------------------------------------\n";
-    std::cout << std::left
-              << std::setw(10) << "Threads"
-              << std::setw(18) << "Tempo medio (ms)"
-              << std::setw(13) << "Desvio (ms)"
-              << std::setw(14) << "Speedup (S)"
-              << std::setw(15) << "Eficiencia (E)"
-              << "Correto\n";
-    std::cout << "---------------------------------------------------------------------------\n";
+    std::cout << "--- PROCESSAMENTO MULTITHREAD ---\n";
+    std::cout << "Pixels processados por configuracao: " << totalPixels << '\n';
 
     // 4. Medicao da Versao Concorrente
     for (unsigned numThreads : threadCounts) {
+        std::cout << "\nExecucoes detalhadas com " << numThreads << " thread(s):\n";
+        printRunTableHeader();
+
         std::vector<double> parallelSamples;
         parallelSamples.reserve(static_cast<size_t>(mandelbrot::DEFAULT_NUM_RUNS));
         bool allCorrect = true;
@@ -199,7 +223,7 @@ int main(int argc, char* argv[]) {
             if (!valid) {
                 allCorrect = false;
             }
-
+            printRunDetails(run + 1, elapsed, runChecksum, valid);
         }
 
         const mandelbrot::TimingStats parallelStats = mandelbrot::computeTimingStats(parallelSamples);
@@ -215,13 +239,27 @@ int main(int argc, char* argv[]) {
             allCorrect
         });
 
+    }
+
+    // Resumo da versao concorrente
+    std::cout << "\nResumo multithread (comparado a execucao sequencial):\n";
+    std::cout << "---------------------------------------------------------------------------\n";
+    std::cout << std::left
+              << std::setw(10) << "Threads"
+              << std::setw(18) << "Tempo medio (ms)"
+              << std::setw(13) << "Desvio (ms)"
+              << std::setw(14) << "Speedup (S)"
+              << std::setw(15) << "Eficiencia (E)"
+              << "Correto\n";
+    std::cout << "---------------------------------------------------------------------------\n";
+    for (const auto& result : results) {
         std::cout << std::left
-                  << std::setw(10) << numThreads
-                  << std::setw(18) << parallelStats.meanMs
-                  << std::setw(13) << parallelStats.stdDevMs
-                  << std::setw(14) << speedup
-                  << std::setw(15) << efficiency
-                  << (allCorrect ? "sim" : "NAO") << "\n";
+                  << std::setw(10) << result.threads
+                  << std::setw(18) << result.avgTimeMs
+                  << std::setw(13) << result.stdDevMs
+                  << std::setw(14) << result.speedup
+                  << std::setw(15) << result.efficiency
+                  << (result.isValid ? "sim" : "NAO") << '\n';
     }
     std::cout << "---------------------------------------------------------------------------\n";
 
