@@ -10,10 +10,6 @@ ARQUIVOS QUE FICARÃO AQUI DENTRO:
   Dados consolidados e tabulados em formato CSV contendo colunas:
   Threads, Tempo_ms, Speedup, Eficiencia, Valido.
 
-- mandelbrot_results.db:
-  Banco de dados SQLite contendo o histórico das sessões de benchmark
-  (tabelas: benchmark_sessions, benchmark_results e benchmark_runs).
-
 - grafico_speedup.png:
   Gráfico gerado a partir do CSV comparando a curva de Speedup Real obtida
   em relação à reta do Speedup Ideal (S = N) e curva de eficiência.

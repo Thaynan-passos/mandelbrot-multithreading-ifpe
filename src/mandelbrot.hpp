@@ -81,11 +81,9 @@ struct TimingStats {
 };
 
 struct CliOptions {
-    std::filesystem::path dbPath;
     std::filesystem::path csvPath;
     std::filesystem::path imagePath;
     std::string hardwareLabel;
-    bool saveToDb = true;
     bool saveToCsv = false;
     bool saveImage = false;
     bool showHelp = false;
@@ -247,17 +245,6 @@ inline std::vector<unsigned> buildThreadCounts(unsigned maxThreads) {
 // ============================================================================
 // Utilitarios de CLI e Caminho
 // ============================================================================
-inline std::filesystem::path resolveDefaultDbPath() {
-    namespace fs = std::filesystem;
-    if (fs::is_directory("results")) {
-        return fs::path("results") / "mandelbrot_results.db";
-    }
-    if (fs::is_directory("../results")) {
-        return fs::path("../results") / "mandelbrot_results.db";
-    }
-    return fs::path("results") / "mandelbrot_results.db";
-}
-
 inline bool isValidCliPathValue(const std::string& value) {
     return !value.empty() && value.find('\0') == std::string::npos;
 }
@@ -273,23 +260,6 @@ inline bool parseArgs(int argc, const char* const argv[], CliOptions& opts,
         if (arg == "--help" || arg == "-h") {
             opts.showHelp = true;
             return true;
-        }
-        if (arg == "--no-db") {
-            opts.saveToDb = false;
-            continue;
-        }
-        if (arg == "--db") {
-            if (i + 1 >= argc || argv[i + 1] == nullptr) {
-                errOut << "Erro: o parametro --db exige um caminho de arquivo.\n";
-                return false;
-            }
-            const std::string pathValue = argv[++i];
-            if (!isValidCliPathValue(pathValue)) {
-                errOut << "Erro: o caminho informado para --db e invalido ou vazio.\n";
-                return false;
-            }
-            opts.dbPath = std::filesystem::u8path(pathValue);
-            continue;
         }
         if (arg == "--csv") {
             if (i + 1 >= argc || argv[i + 1] == nullptr) {

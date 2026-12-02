@@ -147,27 +147,24 @@ inline uint64_t checksum(const Image& img) {
 ```
 
 #### Compilação e Testes
-- **CMake (recomendado):** caso o SQLite3 não esteja instalado no sistema, o `CMakeLists.txt` baixa automaticamente a amalgamação oficial (SQLite 3.54.1 com verificação `SHA3-256`) via `FetchContent`:
+- **CMake (recomendado):** o projeto depende apenas do C++17 e das bibliotecas padrão:
   ```bash
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
   cmake --build build --config Release
   ctest --test-dir build --output-on-failure
   ```
-- **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/mandelbrot.cpp -lsqlite3 -o mandelbrot`
-- **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/mandelbrot.cpp sqlite3.lib`
+- **GCC / Clang:** `g++ -O2 -std=c++17 -pthread src/mandelbrot.cpp -o mandelbrot`
+- **MSVC (Visual Studio):** `cl /O2 /std:c++17 /EHsc src/mandelbrot.cpp`
 
-#### Persistência em SQLite, CSV, Imagem BMP e Comparação Multi-Hardware
-Ao final de cada execução, os dados da sessão (incluindo o identificador `--hardware "<modelo>"`), as médias e desvios padrão por quantidade de threads e os tempos individuais de cada repetição são gravados automaticamente em `results/mandelbrot_results.db` (ou em outro caminho via `--db <caminho.db>`). Caso deseje executar sem gravar no banco, utilize `--no-db`.
-
+#### Exportação CSV, Imagem BMP e Comparação Multi-Hardware
 Flags adicionais disponíveis no executável:
-- `--hardware "<modelo>"`: identifica a máquina/CPU testada no SQLite e no CSV (padrão: `CPU-<N>T`), permitindo comparar diferentes configurações de hardware.
+- `--hardware "<modelo>"`: identifica a máquina/CPU no CSV (padrão: `CPU-<N>T`), permitindo comparar diferentes configurações de hardware.
 - `--csv <caminho.csv>`: exporta a tabela consolidada (com coluna `Hardware`) em formato CSV.
 - `--image <caminho.bmp>`: exporta, *após* as medições de tempo, uma imagem BMP 24 bits colorida por paleta 1D (LUT de 256 cores, interior preto) determinística entre diferentes hardwares e contagens de threads.
 
-Com os resultados gravados, o script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py) gera um painel triplo (**Tempo Médio ± Desvio**, **Speedup Real vs. Ideal** e **Eficiência %**) capaz de sobrepor uma ou múltiplas configurações de hardware (requer `matplotlib`):
+Os resultados podem ser analisados pelo script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py), que gera um painel triplo (**Tempo Médio ± Desvio**, **Speedup Real vs. Ideal** e **Eficiência %**) para um ou vários CSVs (requer `matplotlib`). Para criar um CSV e gerar o gráfico:
 ```bash
-# Unica ou multiplas configuracoes presentes no SQLite:
-python scripts/gerar_grafico.py --compare-hardware
+./build/mandelbrot --csv results/tabela_resultados.csv
 
 # Comparacao direta a partir de multiplos CSVs:
 python scripts/gerar_grafico.py --csv results/hw_a.csv results/hw_b.csv --output results/comparativo.png

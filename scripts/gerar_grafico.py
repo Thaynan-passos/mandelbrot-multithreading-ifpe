@@ -2,133 +2,17 @@
 """
 Gera grafico comparativo com 3 paineis (Tempo Medio +- Desvio Padrao, Speedup
 Real vs Ideal e Eficiencia %) para uma ou multiplas configuracoes de hardware,
-a partir de bancos SQLite e/ou arquivos CSV do benchmark de Mandelbrot.
+a partir de arquivos CSV do benchmark de Mandelbrot.
 """
 
 import argparse
 import csv
-import sqlite3
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 
 
 SeriesMap = Dict[str, List[Dict[str, float]]]
-
-
-def get_table_columns(conn: sqlite3.Connection, table_name: str) -> List[str]:
-    """Retorna os nomes das colunas existentes em uma tabela SQLite."""
-    cursor = conn.execute(f"PRAGMA table_info({table_name});")
-    return [str(row[1]) for row in cursor.fetchall()]
-
-
-def load_sessions_from_sqlite(
-    db_path: Path,
-    session_ids: Optional[List[int]],
-    compare_hardware: bool,
-) -> SeriesMap:
-    """
-    Carrega series de resultados do SQLite agrupadas por configuracao de hardware.
-    Se houver multiplos hardware_label e nenhum session_id especifico for passado,
-    seleciona automaticamente a sessao mais recente de cada hardware.
-    """
-    if not db_path.is_file():
-        raise FileNotFoundError(
-            f"Banco de dados SQLite nao encontrado em '{db_path}'."
-        )
-
-    series: SeriesMap = {}
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.row_factory = sqlite3.Row
-        session_cols = get_table_columns(conn, "benchmark_sessions")
-        result_cols = get_table_columns(conn, "benchmark_results")
-
-        has_hw_label = "hardware_label" in session_cols
-        has_std_dev = "std_dev_ms" in result_cols
-        hw_select = "hardware_label" if has_hw_label else "'Nao informado' AS hardware_label"
-        std_select = "std_dev_ms" if has_std_dev else "0.0 AS std_dev_ms"
-
-        cursor = conn.cursor()
-        if session_ids:
-            placeholders = ",".join("?" for _ in session_ids)
-            cursor.execute(
-                f"""
-                SELECT id, {hw_select}, hardware_threads
-                FROM benchmark_sessions
-                WHERE id IN ({placeholders})
-                ORDER BY id ASC;
-                """,
-                session_ids,
-            )
-            selected_sessions = cursor.fetchall()
-        else:
-            cursor.execute(
-                f"""
-                SELECT id, {hw_select}, hardware_threads
-                FROM benchmark_sessions
-                ORDER BY id DESC;
-                """
-            )
-            all_sessions = cursor.fetchall()
-            if not all_sessions:
-                raise ValueError(
-                    f"Nenhuma sessao de benchmark encontrada em '{db_path}'."
-                )
-
-            distinct_labels = {str(row["hardware_label"]) for row in all_sessions}
-            if compare_hardware or len(distinct_labels) > 1:
-                seen = set()
-                selected_sessions = []
-                for row in all_sessions:
-                    label = str(row["hardware_label"])
-                    if label not in seen:
-                        seen.add(label)
-                        selected_sessions.append(row)
-                selected_sessions.reverse()
-            else:
-                selected_sessions = [all_sessions[0]]
-
-        if not selected_sessions:
-            raise ValueError(
-                f"Nenhuma sessao correspondente encontrada em '{db_path}'."
-            )
-
-        for sess in selected_sessions:
-            sid = int(sess["id"])
-            raw_label = str(sess["hardware_label"]).strip()
-            hw_threads = int(sess["hardware_threads"])
-            label = raw_label if raw_label else f"Sessao #{sid} ({hw_threads}T)"
-            if label in series:
-                label = f"{label} (#{sid})"
-
-            cursor.execute(
-                f"""
-                SELECT threads, avg_time_ms, {std_select}, speedup, efficiency, is_valid
-                FROM benchmark_results
-                WHERE session_id = ?
-                ORDER BY threads ASC;
-                """,
-                (sid,),
-            )
-            rows = cursor.fetchall()
-            if not rows:
-                continue
-
-            series[label] = [
-                {
-                    "threads": float(r["threads"]),
-                    "avg_time_ms": float(r["avg_time_ms"]),
-                    "std_dev_ms": float(r["std_dev_ms"]),
-                    "speedup": float(r["speedup"]),
-                    "efficiency": float(r["efficiency"]),
-                    "is_valid": float(r["is_valid"]),
-                }
-                for r in rows
-            ]
-
-    if not series:
-        raise ValueError(f"Nenhum resultado encontrado para plotagem em '{db_path}'.")
-    return series
 
 
 def load_from_csv_files(csv_paths: List[Path]) -> SeriesMap:
@@ -164,37 +48,6 @@ def load_from_csv_files(csv_paths: List[Path]) -> SeriesMap:
     for rows in series.values():
         rows.sort(key=lambda item: item["threads"])
     return series
-
-
-def export_consolidated_csv(csv_path: Path, series: SeriesMap) -> None:
-    """Exporta todas as series carregadas para um CSV consolidado multi-hardware."""
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    with csv_path.open("w", newline="", encoding="utf-8") as fp:
-        writer = csv.writer(fp)
-        writer.writerow(
-            [
-                "Hardware",
-                "Threads",
-                "Tempo_ms",
-                "DesvioPadrao_ms",
-                "Speedup",
-                "Eficiencia",
-                "Valido",
-            ]
-        )
-        for hw_label, rows in series.items():
-            for row in rows:
-                writer.writerow(
-                    [
-                        hw_label,
-                        int(row["threads"]),
-                        f"{row['avg_time_ms']:.2f}",
-                        f"{row['std_dev_ms']:.2f}",
-                        f"{row['speedup']:.2f}",
-                        f"{row['efficiency']:.2f}",
-                        "sim" if row["is_valid"] >= 1.0 else "nao",
-                    ]
-                )
 
 
 def plot_multi_hardware(series: SeriesMap, output_path: Path) -> None:
@@ -363,36 +216,11 @@ def parse_cli_args() -> argparse.Namespace:
         )
     )
     parser.add_argument(
-        "--db",
-        type=Path,
-        nargs="+",
-        default=None,
-        help="Um ou mais bancos SQLite de entrada (padrao: results/mandelbrot_results.db)",
-    )
-    parser.add_argument(
         "--csv",
         type=Path,
         nargs="+",
         default=None,
         help="Um ou mais arquivos CSV para comparacao direta",
-    )
-    parser.add_argument(
-        "--session-ids",
-        type=int,
-        nargs="+",
-        default=None,
-        help="IDs especificos de sessoes a comparar dentro do SQLite",
-    )
-    parser.add_argument(
-        "--compare-hardware",
-        action="store_true",
-        help="Seleciona a sessao mais recente de cada hardware_label encontrado",
-    )
-    parser.add_argument(
-        "--export-csv",
-        type=Path,
-        default=Path("results/tabela_resultados.csv"),
-        help="Caminho para consolidar o CSV ao ler do SQLite (padrao: results/tabela_resultados.csv)",
     )
     parser.add_argument(
         "--output",
@@ -407,34 +235,8 @@ def main() -> int:
     args = parse_cli_args()
 
     try:
-        merged_series: SeriesMap = {}
-        loaded_from_sqlite = False
-
-        if args.csv:
-            merge_series(merged_series, load_from_csv_files(args.csv))
-
-        db_paths = args.db
-        if db_paths is None and not args.csv:
-            default_db = Path("results/mandelbrot_results.db")
-            if default_db.is_file():
-                db_paths = [default_db]
-            else:
-                default_csv = Path("results/tabela_resultados.csv")
-                merge_series(merged_series, load_from_csv_files([default_csv]))
-
-        if db_paths:
-            loaded_from_sqlite = True
-            for db_path in db_paths:
-                db_series = load_sessions_from_sqlite(
-                    db_path,
-                    args.session_ids,
-                    args.compare_hardware,
-                )
-                merge_series(merged_series, db_series)
-
-        if loaded_from_sqlite:
-            export_consolidated_csv(args.export_csv, merged_series)
-            print(f"CSV consolidado salvo em: {args.export_csv}")
+        csv_paths = args.csv or [Path("results/tabela_resultados.csv")]
+        merged_series = load_from_csv_files(csv_paths)
 
         plot_multi_hardware(merged_series, args.output)
         print(f"Grafico comparativo gerado com sucesso em: {args.output}")

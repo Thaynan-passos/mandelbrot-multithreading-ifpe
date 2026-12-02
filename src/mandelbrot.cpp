@@ -1,40 +1,31 @@
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
-#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "database.hpp"
 #include "image_export.hpp"
 #include "mandelbrot.hpp"
 
 namespace {
 
-std::string currentIsoTimestamp() {
-    const auto now = std::chrono::system_clock::now();
-    const std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
-    std::tm utcTm{};
-#ifdef _WIN32
-    gmtime_s(&utcTm, &nowTime);
-#else
-    gmtime_r(&nowTime, &utcTm);
-#endif
-    std::ostringstream oss;
-    oss << std::put_time(&utcTm, "%Y-%m-%dT%H:%M:%SZ");
-    return oss.str();
-}
-
 std::string resolveDefaultHardwareLabel(unsigned maxThreads) {
     return "CPU-" + std::to_string(maxThreads) + "T";
 }
+
+struct ThreadResult {
+    unsigned threads = 1;
+    double avgTimeMs = 0.0;
+    double stdDevMs = 0.0;
+    double speedup = 0.0;
+    double efficiency = 0.0;
+    bool isValid = false;
+};
 
 std::string escapeCsvField(const std::string& field) {
     const bool needsQuotes =
@@ -61,7 +52,8 @@ std::string escapeCsvField(const std::string& field) {
 }
 
 void exportResultsToCsv(const std::filesystem::path& csvPath,
-                        const mandelbrot_db::SessionRecord& session) {
+                        const std::string& hardwareLabel,
+                        const std::vector<ThreadResult>& results) {
     if (csvPath.has_parent_path()) {
         std::filesystem::create_directories(csvPath.parent_path());
     }
@@ -72,10 +64,10 @@ void exportResultsToCsv(const std::filesystem::path& csvPath,
                                  csvPath.filename().string() + "' para escrita.");
     }
 
-    const std::string escapedHw = escapeCsvField(session.hardwareLabel);
+    const std::string escapedHw = escapeCsvField(hardwareLabel);
     out << "Hardware,Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido\n";
     out << std::fixed << std::setprecision(2);
-    for (const auto& res : session.results) {
+    for (const auto& res : results) {
         out << escapedHw << ','
             << res.threads << ','
             << res.avgTimeMs << ','
@@ -93,13 +85,11 @@ void exportResultsToCsv(const std::filesystem::path& csvPath,
 
 void printUsage(const char* programName) {
     std::cout << "Uso: " << programName
-              << " [--hardware <modelo>] [--db <caminho.db>] [--csv <caminho.csv>]"
-              << " [--image <caminho.bmp>] [--no-db] [--help]\n"
+              << " [--hardware <modelo>] [--csv <caminho.csv>]"
+              << " [--image <caminho.bmp>] [--help]\n"
               << "  --hardware <modelo>  Identifica a configuracao de hardware (padrao: CPU-<N>T)\n"
-              << "  --db <caminho>       Define o arquivo SQLite de saida (padrao: results/mandelbrot_results.db)\n"
               << "  --csv <caminho>      Exporta a tabela consolidada em formato CSV\n"
               << "  --image <caminho>    Exporta a imagem colorida do fractal em BMP 24 bits\n"
-              << "  --no-db              Executa o benchmark sem gravar no SQLite\n"
               << "  --help, -h           Exibe esta ajuda\n";
 }
 
@@ -113,12 +103,11 @@ int main(int argc, char* argv[]) {
     );
 
     mandelbrot::CliOptions opts;
-    opts.dbPath = mandelbrot::resolveDefaultDbPath();
 
     if (!mandelbrot::parseArgs(argc, argv, opts, std::cerr)) {
         std::cerr << "Uso: " << argv[0]
-                  << " [--hardware <modelo>] [--db <caminho.db>] [--csv <caminho.csv>]"
-                  << " [--image <caminho.bmp>] [--no-db] [--help]\n";
+                  << " [--hardware <modelo>] [--csv <caminho.csv>]"
+                  << " [--image <caminho.bmp>] [--help]\n";
         return 1;
     }
     if (opts.showHelp) {
@@ -155,15 +144,7 @@ int main(int argc, char* argv[]) {
     mandelbrot::mandelbrotSerial(imgSerial, cfg);
     const uint64_t expectedChecksum = mandelbrot::checksum(imgSerial);
 
-    mandelbrot_db::SessionRecord session;
-    session.executedAt = currentIsoTimestamp();
-    session.hardwareLabel = hardwareLabel;
-    session.width = cfg.width;
-    session.height = cfg.height;
-    session.maxIter = cfg.maxIter;
-    session.numRuns = mandelbrot::DEFAULT_NUM_RUNS;
-    session.hardwareThreads = maxThreads;
-    session.expectedChecksum = expectedChecksum;
+    std::vector<ThreadResult> results;
 
     // 2. Medicao da Versao Sequencial
     std::vector<double> serialSamples;
@@ -176,19 +157,9 @@ int main(int argc, char* argv[]) {
         });
         serialSamples.push_back(elapsed);
 
-        const uint64_t runChecksum = mandelbrot::checksum(imgSerial);
-        session.runs.push_back({
-            "serial",
-            1u,
-            run + 1,
-            elapsed,
-            runChecksum,
-            runChecksum == expectedChecksum
-        });
     }
 
     const mandelbrot::TimingStats serialStats = mandelbrot::computeTimingStats(serialSamples);
-    session.serialAvgMs = serialStats.meanMs;
 
     std::cout << std::fixed << std::setprecision(2);
     std::cout << "\nTempo medio da versao sequencial: " << serialStats.meanMs
@@ -229,21 +200,13 @@ int main(int argc, char* argv[]) {
                 allCorrect = false;
             }
 
-            session.runs.push_back({
-                "parallel",
-                numThreads,
-                run + 1,
-                elapsed,
-                runChecksum,
-                valid
-            });
         }
 
         const mandelbrot::TimingStats parallelStats = mandelbrot::computeTimingStats(parallelSamples);
         const double speedup = mandelbrot::computeSpeedup(serialStats.meanMs, parallelStats.meanMs);
         const double efficiency = mandelbrot::computeEfficiency(speedup, numThreads);
 
-        session.results.push_back({
+        results.push_back({
             numThreads,
             parallelStats.meanMs,
             parallelStats.stdDevMs,
@@ -262,21 +225,9 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "---------------------------------------------------------------------------\n";
 
-    if (opts.saveToDb) {
-        try {
-            mandelbrot_db::BenchmarkDatabase db(opts.dbPath);
-            const int64_t sessionId = db.saveSession(session);
-            std::cout << "\nDados salvos em SQLite: " << opts.dbPath.string()
-                      << " (sessao #" << sessionId << ")\n";
-        } catch (const std::exception& ex) {
-            std::cerr << "\nErro ao salvar dados no SQLite: " << ex.what() << "\n";
-            return 1;
-        }
-    }
-
     if (opts.saveToCsv) {
         try {
-            exportResultsToCsv(opts.csvPath, session);
+            exportResultsToCsv(opts.csvPath, hardwareLabel, results);
             std::cout << "Dados exportados em CSV: " << opts.csvPath.string() << "\n";
         } catch (const std::exception& ex) {
             std::cerr << "\nErro ao exportar CSV: " << ex.what() << "\n";
