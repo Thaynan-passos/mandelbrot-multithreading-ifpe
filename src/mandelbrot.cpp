@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -105,7 +106,7 @@ void printUsage(const char* programName) {
               << " [--hardware <modelo>] [--csv <caminho.csv>]"
               << " [--image <caminho.bmp>] [--help]\n"
               << "  --hardware <modelo>  Identifica a configuracao de hardware (padrao: CPU-<N>T)\n"
-              << "  --csv <caminho>      Exporta a tabela consolidada em formato CSV\n"
+              << "  --csv <caminho>      Define o caminho CSV (padrao: results/tabela_resultados.csv)\n"
               << "  --image <caminho>    Exporta a imagem colorida do fractal em BMP 24 bits\n"
               << "  --help, -h           Exibe esta ajuda\n";
 }
@@ -130,6 +131,9 @@ int main(int argc, char* argv[]) {
     if (opts.showHelp) {
         printUsage(argv[0]);
         return 0;
+    }
+    if (!opts.saveToCsv) {
+        opts.csvPath = std::filesystem::path("results") / "tabela_resultados.csv";
     }
 
     const size_t totalPixels =
@@ -158,6 +162,7 @@ int main(int argc, char* argv[]) {
 
     // 1. Aquecimento (Warmup) para estabilizar cache e clock da CPU
     std::cout << "Executando aquecimento (warmup)...\n";
+    const auto calculationsStart = std::chrono::steady_clock::now();
     mandelbrot::mandelbrotSerial(imgSerial, cfg);
     const uint64_t expectedChecksum = mandelbrot::checksum(imgSerial);
 
@@ -241,6 +246,10 @@ int main(int argc, char* argv[]) {
 
     }
 
+    const auto calculationsEnd = std::chrono::steady_clock::now();
+    const double totalElapsedSeconds =
+        std::chrono::duration<double>(calculationsEnd - calculationsStart).count();
+
     // Resumo da versao concorrente
     std::cout << "\nResumo multithread (comparado a execucao sequencial):\n";
     std::cout << "---------------------------------------------------------------------------\n";
@@ -262,15 +271,15 @@ int main(int argc, char* argv[]) {
                   << (result.isValid ? "sim" : "NAO") << '\n';
     }
     std::cout << "---------------------------------------------------------------------------\n";
+    std::cout << "Tempo total decorrido do inicio ao fim dos calculos: "
+              << std::setprecision(3) << totalElapsedSeconds << " s\n";
 
-    if (opts.saveToCsv) {
-        try {
-            exportResultsToCsv(opts.csvPath, hardwareLabel, results);
-            std::cout << "Dados exportados em CSV: " << opts.csvPath.string() << "\n";
-        } catch (const std::exception& ex) {
-            std::cerr << "\nErro ao exportar CSV: " << ex.what() << "\n";
-            return 1;
-        }
+    try {
+        exportResultsToCsv(opts.csvPath, hardwareLabel, results);
+        std::cout << "Dados exportados em CSV: " << opts.csvPath.string() << "\n";
+    } catch (const std::exception& ex) {
+        std::cerr << "\nErro ao exportar CSV: " << ex.what() << "\n";
+        return 1;
     }
 
     if (opts.saveImage) {

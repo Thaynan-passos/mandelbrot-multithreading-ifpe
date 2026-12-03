@@ -123,7 +123,7 @@ void mandelbrotParallel(Image& img, unsigned numThreads) {
 ```
 
 ### 3.5 Medição e Verificação
-O tempo é medido com `std::chrono::steady_clock`, restrito ao cálculo da imagem (sem incluir gravação em arquivo). Antes das medições, a versão sequencial é executada uma vez para aquecimento de cache e do escalonador. Cada configuração é executada várias vezes (por padrão, 5), reportando-se a média e o desvio padrão. Para verificar a correção, calcula-se um checksum (FNV-1a de 64 bits byte a byte) sobre a imagem da versão sequencial e compara-se com o checksum da imagem produzida pela versão concorrente em cada execução; qualquer divergência é sinalizada no relatório.
+O tempo é medido com `std::chrono::steady_clock`, que mede o tempo decorrido sem depender de ajustes no relógio do sistema. Cada execução individual mede apenas o cálculo da imagem (sem incluir gravação em arquivo). O programa também exibe o tempo total decorrido desde o início do aquecimento até o fim de todos os cálculos sequenciais e paralelos; esse total inclui o tempo entre execuções, como a verificação de checksum e a exibição dos resultados, mas não inclui exportação de CSV ou imagem. Antes das medições, a versão sequencial é executada uma vez para aquecimento de cache e do escalonador. Cada configuração é executada várias vezes (por padrão, 5), reportando-se a média e o desvio padrão. Para verificar a correção, calcula-se um checksum (FNV-1a de 64 bits byte a byte) sobre a imagem da versão sequencial e compara-se com o checksum da imagem produzida pela versão concorrente em cada execução; qualquer divergência é sinalizada no relatório.
 
 ```cpp
 template <typename F>
@@ -161,12 +161,13 @@ Ao executar o programa, o terminal mostra cada repeticao sequencial e multithrea
 #### Exportação CSV, Imagem BMP e Comparação Multi-Hardware
 Flags adicionais disponíveis no executável:
 - `--hardware "<modelo>"`: identifica a máquina/CPU no CSV (padrão: `CPU-<N>T`), permitindo comparar diferentes configurações de hardware.
-- `--csv <caminho.csv>`: exporta a tabela consolidada (com coluna `Hardware`) em formato CSV.
+- O CSV consolidado (com coluna `Hardware`) é gerado automaticamente em `results/tabela_resultados.csv`, relativo ao diretório de execução.
+- `--csv <caminho.csv>`: define um caminho diferente para o arquivo CSV.
 - `--image <caminho.bmp>`: exporta, *após* as medições de tempo, uma imagem BMP 24 bits colorida por paleta 1D (LUT de 256 cores, interior preto) determinística entre diferentes hardwares e contagens de threads.
 
-Os resultados podem ser analisados pelo script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py), que gera um painel triplo (**Tempo Médio ± Desvio**, **Speedup Real vs. Ideal** e **Eficiência %**) para um ou vários CSVs (requer `matplotlib`). Para criar um CSV e gerar o gráfico:
+Os resultados podem ser analisados pelo script Python em [scripts/gerar_grafico.py](scripts/gerar_grafico.py), que gera um painel triplo (**Tempo Médio ± Desvio**, **Speedup Real vs. Ideal** e **Eficiência %**) para um ou vários CSVs (requer `matplotlib`). Para executar o benchmark e gerar o gráfico:
 ```bash
-./build/mandelbrot --csv results/tabela_resultados.csv
+./build/mandelbrot
 
 # Comparacao direta a partir de multiplos CSVs:
 python scripts/gerar_grafico.py --csv results/hw_a.csv results/hw_b.csv --output results/comparativo.png

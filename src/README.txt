@@ -19,7 +19,8 @@ ARQUIVOS PRESENTES:
   Ponto de entrada do programa. Orquestra o aquecimento (warmup), as baterias
   de testes sequencial e concorrente (1, 2, 4, 8... ate hardware_concurrency),
   imprime a tabela comparativa no terminal, permite exportacao para CSV
-  (--csv) e geracao da imagem BMP (--image).
+  automatica em results/tabela_resultados.csv (ou caminho customizado com --csv)
+  e geracao opcional da imagem BMP (--image).
 
 TESTES AUTOMATIZADOS:
 - ../tests/mandelbrot_tests.cpp:
