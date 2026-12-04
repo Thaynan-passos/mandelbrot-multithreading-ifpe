@@ -1,0 +1,8 @@
+Hardware,Threads,Tempo_ms,DesvioPadrao_ms,Speedup,Eficiencia,Valido
+CPU-4T,1,10718.64,51.43,1.03,1.03,sim
+CPU-4T,2,5543.43,93.24,1.99,1.00,sim
+CPU-4T,4,3477.49,102.37,3.17,0.79,sim
+CPU-8T,1,5739.49,10.88,1.00,1.00,sim
+CPU-8T,2,2889.52,4.66,1.98,0.99,sim
+CPU-8T,4,1713.46,44.47,3.34,0.84,sim
+CPU-8T,8,1089.53,29.21,5.26,0.66,sim

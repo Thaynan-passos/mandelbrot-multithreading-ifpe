@@ -24,6 +24,10 @@ add_executable(mandelbrot
     src/image_export.hpp
 )
 
+target_include_directories(mandelbrot PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
 target_link_libraries(mandelbrot
     PRIVATE
         Threads::Threads
